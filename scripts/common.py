@@ -170,7 +170,116 @@ def resolve_font(kind="auto", size=24, prefer=""):
             return ImageFont.truetype(path, size, index=index), path
         except Exception:
             continue
+    # The well-known paths above miss distributions that ship a differently
+    # named CJK face (SourceHanSans, DroidSansFallback, a distro-specific
+    # Noto build...). Scan the font roots once and keep a font only when it
+    # actually draws ``中`` differently from a private-use code point, so a
+    # Latin-only face is never mistaken for a CJK one.
+    scanned = _scan_for_font(kind)
+    if scanned:
+        try:
+            return ImageFont.truetype(scanned, size, index=0), scanned
+        except Exception:
+            pass
     return ImageFont.load_default(), "<pillow-default>"
+
+
+FONT_ROOTS = [
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    os.path.expanduser("~/.fonts"),
+    os.path.expanduser("~/.local/share/fonts"),
+    "C:/Windows/Fonts",
+    "/System/Library/Fonts",
+    "/Library/Fonts",
+]
+
+CJK_NAME_HINTS = ("cjk", "han", "hei", "song", "sung", "kai", "ming", "wqy",
+                  "droid", "source", "pingfang", "yahei", "simsun", "simhei",
+                  "uming", "ukai", "arphic", "noto", "sc", "tc", "jp", "kr")
+
+_FONT_SCAN_CACHE = {}
+
+
+def _glyph_signature(font, text):
+    """A cheap fingerprint of how ``font`` draws ``text`` (None when blank)."""
+    try:
+        mask = font.getmask(text, mode="L")
+    except Exception:
+        return None
+    if not mask.size or mask.size[0] == 0:
+        return None
+    return (tuple(mask.size), bytes(mask))
+
+
+def _draws_cjk(path, size=24):
+    """True only when the face has a real CJK glyph, not a .notdef box."""
+    _, _, ImageFont = require_pillow()
+    try:
+        font = ImageFont.truetype(path, size, index=0)
+    except Exception:
+        return False
+    probe = _glyph_signature(font, "\u4e2d")
+    missing = _glyph_signature(font, "\ue000")  # almost never has a glyph
+    if probe is None:
+        return False
+    if missing is not None and probe == missing:
+        return False
+    return True
+
+
+def _draws_latin(path, size=24):
+    """True when the face has a real Latin ``A`` (a usable text face at all)."""
+    _, _, ImageFont = require_pillow()
+    try:
+        font = ImageFont.truetype(path, size, index=0)
+    except Exception:
+        return False
+    probe = _glyph_signature(font, "A")
+    missing = _glyph_signature(font, "\ue000")
+    if probe is None:
+        return False
+    if missing is not None and probe == missing:
+        return False
+    return True
+
+
+def _iter_font_files():
+    for root in FONT_ROOTS:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            if dirpath[len(root):].count(os.sep) >= 4:
+                dirnames[:] = []
+            dirnames.sort()
+            for name in sorted(filenames):
+                if name.lower().endswith((".ttf", ".otf", ".ttc")):
+                    yield os.path.join(dirpath, name)
+
+
+def _scan_for_font(kind):
+    """First installed font that can draw the requested script, or None."""
+    kind = (kind or "auto").lower()
+    if kind in _FONT_SCAN_CACHE:
+        return _FONT_SCAN_CACHE[kind]
+    wanted_cjk = kind == "cjk"
+    found = None
+    for path in _iter_font_files():
+        lowered = os.path.basename(path).lower()
+        if wanted_cjk:
+            if not any(hint in lowered for hint in CJK_NAME_HINTS):
+                continue
+            if _draws_cjk(path):
+                found = path
+                break
+        else:
+            if any(hint in lowered for hint in ("cjk", "han", "hei", "song")):
+                continue
+            if _draws_latin(path):
+                found = path
+                break
+    _FONT_SCAN_CACHE[kind] = found
+    return found
 
 
 def save_png(image, path):
