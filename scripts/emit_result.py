@@ -135,7 +135,9 @@ def build_result(plan, audit, artifacts, case_id, status, notes,
 
     unfilled = []
     for field_name in fields:
-        if field_name in result:
+        # A contract may name output files beside its field names; those are
+        # paths, not fields, and must never be filled with a status value.
+        if field_name in result or field_name in required_paths:
             continue
         canonical = _canonical_for(field_name)
         if canonical is None:
@@ -161,7 +163,8 @@ def build_result(plan, audit, artifacts, case_id, status, notes,
     }
     result["artifact_paths"] = artifacts
     result["contract_source"] = plan.get("output_contract_source")
-    result["contract_fields_required"] = fields
+    result["contract_fields_required"] = [name for name in fields
+                                          if name not in required_paths]
     result["required_output_paths"] = required_paths
     result["missing_required_paths"] = [
         path for path in required_paths if not _path_exists(path, out_dir)
@@ -169,8 +172,7 @@ def build_result(plan, audit, artifacts, case_id, status, notes,
     result["assay_notes"] = []
     result["limitations"] = notes
     result["unfilled_fields"] = unfilled
-    result["generated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(
-        timespec="seconds").replace("+00:00", "Z")
+    result["generated_at"] = _timestamp()
     result["skill"] = "sci-figure-label-fix"
     if extra:
         result.update(extra)
@@ -186,6 +188,29 @@ def _path_exists(path, out_dir=None):
             os.path.join(out_dir, os.path.basename(path)),
         ])
     return any(os.path.exists(candidate) for candidate in candidates)
+
+
+def path_exists(path, out_dir=None):
+    """Public alias for the contract-path existence check."""
+    return _path_exists(path, out_dir)
+
+
+def _timestamp():
+    """UTC timestamp; reproducible when SOURCE_DATE_EPOCH is exported.
+
+    Two runs of the same case should produce byte-identical artifacts, so a
+    caller that needs determinism fixes the clock through the conventional
+    ``SOURCE_DATE_EPOCH`` variable instead of stripping the field.
+    """
+    fixed = os.environ.get("SOURCE_DATE_EPOCH") or os.environ.get("SKILL_RESULT_TIME")
+    if fixed:
+        try:
+            moment = datetime.datetime.fromtimestamp(int(fixed), datetime.timezone.utc)
+            return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(
+        timespec="seconds").replace("+00:00", "Z")
 
 
 def _summary_line(status, audit, artifacts):
