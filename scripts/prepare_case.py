@@ -34,13 +34,15 @@ try:
 except ImportError:  # pragma: no cover - package import
     from .common import first_key, has_cjk, is_cjk, load_json, script_of
 
-LIST_KEYS = ("labels", "targets", "edits", "annotations", "items", "replacements", "pairs")
-OUTPUT_CONTRACT_KEYS = ("output_contract", "outputContract", "contract", "outputs_contract")
+LIST_KEYS = ("labels", "targets", "edits", "annotations", "items", "replacements", "pairs",
+             "corrections", "label_corrections", "text_fixes", "fixes", "label_list")
+OUTPUT_CONTRACT_KEYS = ("output_contract", "outputContract", "contract", "outputs_contract",
+                        "result_contract", "output_spec")
 LANG_KEYS = ("language", "lang", "target_language", "output_language", "language_version",
-             "lang_version", "languages")
+             "lang_version", "languages", "target_languages", "output_languages", "langs")
 CASE_ID_KEYS = ("case_id", "caseId", "id", "case", "case_name", "name")
 IMAGE_KEYS = ("image", "image_path", "input_image", "figure", "figure_path", "source_image",
-              "original_image", "src", "input")
+              "original_image", "src", "input", "figure_file", "img")
 
 
 def _as_list_of_labels(case):
@@ -64,7 +66,22 @@ def _image_from(case, case_path):
     if isinstance(value, dict):
         value = first_key(value, ("path", "file", "uri", "name"))
     if not isinstance(value, str) or not value:
-        return None, []
+        # No declared image: a case directory that holds exactly one picture
+        # is unambiguous, so use it and say that the choice was inferred.
+        import os
+
+        base = os.path.dirname(os.path.abspath(case_path))
+        try:
+            pictures = [name for name in sorted(os.listdir(base))
+                        if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"))]
+        except OSError:
+            pictures = []
+        if len(pictures) == 1:
+            return os.path.join(base, pictures[0]), [
+                "image not declared in case.json; used the only picture beside it: %s"
+                % pictures[0]]
+        return None, (["image not declared and %d pictures exist; pass --image" % len(pictures)]
+                      if pictures else [])
     notes = []
     import os
 
@@ -97,31 +114,60 @@ def _normalise_bbox(raw, size):
     return [int(round(item)) for item in values], None
 
 
+def _codes_from_text(raw):
+    """Every ``zh``/``en`` code a language token mentions, in order."""
+    text = str(raw).strip().lower()
+    if not text:
+        return []
+    has_zh = ("zh" in text or "chinese" in text or "中文" in text
+              or "汉语" in text or text == "cn")
+    has_en = ("english" in text or "英文" in text
+              or "en" in text.replace("chinese", ""))
+    bilingual = ("bilingual" in text or "双语" in text or "both" in text
+                 or "中英" in text or (has_zh and has_en))
+    if bilingual:
+        return ["zh", "en"]
+    codes = []
+    if has_zh:
+        codes.append("zh")
+    if has_en:
+        codes.append("en")
+    return codes
+
+
 def _detect_language(case):
+    """Languages the case asks for, as ``zh``/``en`` codes.
+
+    Handles plain codes ("zh", "en-US"), names ("Chinese", "English"), the
+    bilingual words ("bilingual", "双语", "中英对照") and the forms that only
+    differ by separator ("zh+en", "中文/英文", "zh_CN+en_US").
+    """
     value = first_key(case, LANG_KEYS)
-    if isinstance(value, list):
-        return [str(item).lower() for item in value]
-    if isinstance(value, str):
-        text = value.lower()
+    if isinstance(value, (list, tuple, set)):
         wanted = []
-        if "bilingual" in text or "双语" in text or "both" in text or ("zh" in text and "en" in text):
-            wanted = ["zh", "en"]
-        elif "chinese" in text or text in ("zh", "zh-cn", "zh_cn", "中文", "cn"):
-            wanted = ["zh"]
-        elif "english" in text or text in ("en", "en-us", "英文"):
-            wanted = ["en"]
-        return wanted or [text]
+        for item in value:
+            codes = _codes_from_text(item) or [str(item).strip().lower()]
+            for code in codes:
+                if code and code not in wanted:
+                    wanted.append(code)
+        return wanted
+    if isinstance(value, str):
+        return _codes_from_text(value) or [value.strip().lower()]
     # Fall back to which text fields the labels actually carry.
     return []
 
 
 def _label_text_fields(entry):
     old = first_key(entry, ("old", "from", "original", "source_text", "text", "current",
-                            "replace_from", "wrong", "before", "错误", "原文"))
+                            "replace_from", "wrong", "before", "original_text", "wrong_text",
+                            "incorrect", "source", "typo", "错误", "原文"))
     new = first_key(entry, ("new", "to", "replacement", "target_text", "correct",
-                            "replace_to", "corrected", "after", "正确", "修正"))
-    zh = first_key(entry, ("zh", "chinese", "cn", "text_zh", "zh_CN", "zh_cn", "中文"))
-    en = first_key(entry, ("en", "english", "text_en", "en_US", "en_us", "英文"))
+                            "replace_to", "corrected", "after", "correct_text", "corrected_text",
+                            "revised", "fixed", "right", "target", "正确", "修正"))
+    zh = first_key(entry, ("zh", "chinese", "cn", "text_zh", "zh_CN", "zh_cn", "zh_text",
+                           "chinese_text", "cn_text", "zh_hans", "中文"))
+    en = first_key(entry, ("en", "english", "text_en", "en_US", "en_us", "en_text",
+                           "english_text", "en_us_text", "en_gb", "英文"))
     if isinstance(zh, dict):
         zh = first_key(zh, ("text", "value", "label"))
     if isinstance(en, dict):
