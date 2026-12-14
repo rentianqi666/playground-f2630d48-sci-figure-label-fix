@@ -78,9 +78,10 @@ Skill，比每次让模型即兴发挥可靠得多。
 ### 怎么调用、怎么复用
 
 ```bash
-python scripts/run_case.py --case /input/case.json --out /app/output --work /app/work
+cd /skills/weekly-skill          # S0：先站到 Skill 目录
+python3 scripts/run_case.py --case /input/case.json --out /app/output --work /app/work
 # 需要目测定框时：
-python scripts/crop_preview.py /input/figure.png /app/work/prev --grid 3
+python3 scripts/crop_preview.py "$IMG" /app/work/prev --grid 3
 #   → 写 /app/work/overrides.json，再 --overrides 重跑
 ```
 
@@ -94,14 +95,19 @@ python scripts/crop_preview.py /input/figure.png /app/work/prev --grid 3
 
 只列**实际跑过**的验证，不含任何基准分数或未做过的检查。
 
-### 1. 自测套件：14 项，全绿
+### 1. 自测套件：19 项，全绿
 
-`python tests/selftest.py -v` → `Ran 14 tests ... OK`。覆盖：
+`python3 tests/selftest.py` → `Ran 19 tests ... OK`（退出码 0）。覆盖：
 
 - 文字规则 4 项：微符号/度符号转换、`3-5` → `3−5` 但 `IL-6` 的连字符保持、限定语被删时的检出、残留问题告警；
 - 排版 5 项：按宽换行、中文禁则（行首无收尾标点）、放不下时缩小而不是溢出、双语主字号大于次字号、框内居中定位；
+- 语言解析 3 项：`zh` / `中文` / `English` 各自映射对；`中文/英文`、`zh+en`、`zh_CN+en_US`、`中英对照`、
+  `bilingual` 都判为双语；语言列表 `["Chinese","en-US"]` 归一成 `zh`+`en`；
 - 流水线 5 项：英文案例通过且 `outside_mask_identical=1.0`、双语案例画出两行且主行是中文、
-  两次运行产物**逐字节相同**、缺坐标时如实报 `failed` 而不是瞎猜一个框、契约里写文件名时会核对文件是否存在。
+  两次运行产物**逐字节相同**（用 `SOURCE_DATE_EPOCH` 固定时钟）、缺坐标时如实报 `failed` 而不是瞎猜一个框、
+  契约里写文件名时会核对文件是否存在且**真的把 `edited_figure.png` 产出来**。
+- 输入兜底 1 项：`case.json` 没写 `image` 字段时，采用案例目录里唯一的图片，并在
+  `limitations` 里写明这是推断。
 
 ### 2. 双语排版的实际效果（自造样例，900×620）
 
@@ -132,10 +138,24 @@ labels_check.json passed: true
 - **目测框的误差**：不给坐标的案例依赖 Agent 看图定框，框偏了会切字或擦到邻近图形。目前只能靠
   `crop_preview.py` 放大复核，没有自动纠偏。
 - **字体可得性**：运行环境若没有任何中文字体，中文仍会变方框。脚本会记录实际使用的字体路径，
-  但这属于环境缺陷，不是 Skill 能补的。
+  但这属于环境缺陷，不是 Skill 能补的。字体查找已从"只认固定路径"扩展为"扫描字体目录 + 用
+  `中` 字形探测"，能认出发行版里改了名的 CJK 字体，但**没有字体时仍然无解**。
 - **旋转/弧形标签**：只做水平排版，不支持沿曲线或任意角度排文字。
 - **上标下标**：按普通字符绘制，不做真正的上下标排版（`CO₂` 用 Unicode 下标字符时正常，
   用 `CO2` + 排版算法时不会自动下沉）。
 - **官方 4 个测试案例未能在本机取得**：本题数据集经 `wenyon` 分发，本机 wenyon 客户端被系统应用
   控制策略拦截、CLI 的子进程管道被沙箱禁止，因此**没有**用官方案例验证过，也不对官方评测分数作
   任何声称；上述验证均基于自造样例。
+
+### 5. 运行位置：技能目录 ≠ 工作目录
+
+平台把 Skill 挂在 `/skills/weekly-skill`，而工作目录是 `/app/work`；原先所有命令都写成
+`python scripts/run_case.py`，在他机上会直接 "No such file or directory"。SKILL.md 现在先
+`cd "$SKILL_DIR"`（找不到就退回 `/app/submission/SKILL.md` 所在目录），并把
+`run_case.py` 一条命令跑完全流程作为默认路径。
+
+本机按这个布局做过一次模拟：Skill 放在 `…/skills/weekly-skill`，案例放在 `…/input/`，
+工作目录 `…/app/work`，输出 `…/app/output`；从工作目录调用 Skill 里的 `scripts/run_case.py`，
+三个中英双语标签全部渲染（`rendered 3/3`）、`outside_mask_identical=1.0`，
+契约点名的 `edited_figure.png` 与 `result.json` 都产出、`missing_required_paths` 为空。
+**没有在真实 Harbor 容器里复现过**（本机拿不到该容器）。
