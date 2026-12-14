@@ -1,0 +1,36 @@
+{
+  "case_id": "DEMO-G04-BILINGUAL",
+  "language": "zh+en",
+  "image": "figure.png",
+  "font": {"family": "sans", "size_ratio": 0.62},
+  "labels": [
+    {
+      "id": "L1",
+      "old": "Glucose conentration (mg/dl)",
+      "new": "Glucose concentration (mg/dL)",
+      "bbox": [60, 60, 520, 116]
+    },
+    {
+      "id": "L2",
+      "old": "IL-6 (pg/ml)",
+      "zh": "白细胞介素-6 浓度",
+      "en": "Interleukin-6 concentration",
+      "bbox": [60, 540, 320, 600]
+    },
+    {
+      "id": "L3",
+      "old": "TNF-a",
+      "zh": "肿瘤坏死因子-α 水平",
+      "en": "Tumor necrosis factor-alpha level",
+      "bbox": [560, 540, 860, 600]
+    }
+  ],
+  "output_contract": {
+    "fields": {
+      "image": "edited figure, same pixel dimensions as the input",
+      "labels": "per-label check results",
+      "case_id": "identifier from this case",
+      "status": "success | partial | failed"
+    }
+  }
+}
