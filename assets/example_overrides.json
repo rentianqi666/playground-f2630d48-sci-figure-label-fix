@@ -1,0 +1,12 @@
+{
+  "_comment": "Example of the overrides file used when the case describes a label position in words instead of giving a bbox. Coordinates are full-image pixels, origin top-left.",
+  "global": {
+    "align": "center",
+    "grow_max": 0.45
+  },
+  "labels": [
+    {"id": "L1", "bbox": [60, 540, 320, 600]},
+    {"id": "L2", "bbox": [560, 540, 860, 600], "align": "left"},
+    {"id": "L3", "bbox": [120, 300, 400, 356], "size_ratio": 0.55}
+  ]
+}
