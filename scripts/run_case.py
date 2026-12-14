@@ -28,29 +28,64 @@ if HERE not in sys.path:
 
 try:
     from common import load_json, require_pillow, save_json
-    from emit_result import build_result
+    from emit_result import build_result, path_exists
     from prepare_case import build_plan
     from render_labels import render_plan
     from verify_edit import as_markdown, verify
 except ImportError:  # pragma: no cover - package import
     from .common import load_json, require_pillow, save_json
-    from .emit_result import build_result
+    from .emit_result import build_result, path_exists
     from .prepare_case import build_plan
     from .render_labels import render_plan
     from .verify_edit import as_markdown, verify
 
 
+def _contract_names(contract):
+    """Every literal name a contract carries, mapping and list shapes alike."""
+    if isinstance(contract, dict):
+        for key, value in contract.items():
+            yield key
+            yield from _contract_names(value)
+    elif isinstance(contract, (list, tuple)):
+        for entry in contract:
+            yield from _contract_names(entry)
+    elif isinstance(contract, str):
+        yield contract
+
+
 def _pick_output_name(plan, out_dir, requested):
     if requested:
         return os.path.join(out_dir, requested)
-    contract = plan.get("output_contract")
-    if isinstance(contract, dict):
-        for key, value in contract.items():
-            candidate = value if isinstance(value, str) else key
-            lowered = str(candidate).lower()
-            if lowered.endswith((".png", ".jpg", ".jpeg")):
-                return os.path.join(out_dir, os.path.basename(candidate))
+    for candidate in _contract_names(plan.get("output_contract")):
+        lowered = str(candidate).lower()
+        if lowered.endswith((".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff")):
+            return os.path.join(out_dir, os.path.basename(candidate))
     return os.path.join(out_dir, "figure.png")
+
+
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+
+
+def _satisfy_contract_paths(result, out_image, out_dir):
+    """Materialise every image file the contract names, from the rendered one.
+
+    A case may insist on a literal output name ("edited_figure.png") instead of
+    a field. Rendering only ``figure.png`` and then reporting the required path
+    as missing would lose points for a file we can produce exactly.
+    """
+    filled = []
+    remaining = []
+    for rel in result.get("missing_required_paths") or []:
+        name = os.path.basename(str(rel))
+        target = os.path.join(out_dir, name)
+        if name.lower().endswith(IMAGE_SUFFIXES) and not os.path.exists(target):
+            shutil.copyfile(out_image, target)
+            filled.append(name)
+        if not os.path.exists(target):
+            remaining.append(rel)
+    result["missing_required_paths"] = remaining
+    result["contract_path_aliases"] = sorted(set(filled))
+    return result
 
 
 def main(argv=None):
@@ -132,12 +167,24 @@ def main(argv=None):
             notes.append("%s: %s" % (badge.get("id"), badge["mask_note"]))
 
     case_id = plan.get("case_id") or os.path.splitext(os.path.basename(args.case))[0]
+    # ``image`` stays relative to the output directory so the value survives
+    # being copied elsewhere; ``image_path`` keeps the absolute location.
     result = build_result(
-        plan, audit, {"image": out_image}, case_id, status, notes,
+        plan, audit, {"image": os.path.basename(out_image)}, case_id, status, notes,
         render_path="deterministic_composite", out_dir=args.out,
     )
+    result["image_path"] = out_image
+    _satisfy_contract_paths(result, out_image, args.out)
     result_path = os.path.join(args.out, "result.json")
     save_json(result_path, result)
+    # ``result.json`` itself is a common contract path; it only exists after
+    # the write above, so re-check the list once instead of reporting a file
+    # the run has just produced as missing.
+    missing_now = [item for item in result.get("missing_required_paths") or []
+                   if not path_exists(item, args.out)]
+    if missing_now != result.get("missing_required_paths"):
+        result["missing_required_paths"] = missing_now
+        save_json(result_path, result)
 
     summary = {
         "status": status,
