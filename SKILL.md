@@ -20,7 +20,20 @@ description: Correct text, symbols and units on scientific figure labels, then l
 
 ---
 
-## S0｜先读契约，再动手
+## S0｜先站到 Skill 目录，再读契约
+
+平台把本 Skill 挂在 `/skills/weekly-skill`（入口副本在 `/app/submission/SKILL.md`），
+而**工作目录是 `/app/work`**。下面所有命令里的 `scripts/…`、`assets/…` 都相对 Skill 根目录，
+所以先定位并 `cd` 过去，否则会报 "No such file or directory"：
+
+```bash
+SKILL_DIR=/skills/weekly-skill
+[ -d "$SKILL_DIR/scripts" ] || SKILL_DIR="$(cd "$(dirname "$(readlink -f /app/submission/SKILL.md)")" && pwd)"
+cd "$SKILL_DIR" && pwd && ls scripts | head
+```
+
+`python3` 不在时用 `python`；两者都没有再走 S3 的 B 路径。
+输入图不一定是 `/input/figure.png`，**以 `case.json` 的 `image` 字段为准**，脚本会自动解析。
 
 ```bash
 cat /input/case.json          # 案例输入：图、标签、对照表、输出契约
@@ -47,7 +60,7 @@ cat task.md 2>/dev/null || cat /input/task.md 2>/dev/null
 先把输入归一化成一份计划文件，看清每个标签的旧文字、目标文字、语言字段：
 
 ```bash
-python scripts/prepare_case.py /input/case.json /app/work/case_plan.json
+python3 scripts/prepare_case.py /input/case.json /app/work/case_plan.json
 cat /app/work/case_plan.json
 ```
 
@@ -84,7 +97,8 @@ cat /app/work/case_plan.json
 
 ```bash
 # 1) 先看清图：把图裁成若干块看清文字位置
-python scripts/crop_preview.py /input/figure.png /app/work/prev --grid 3
+IMG=$(python3 -c "import json;print(json.load(open('/input/case.json'))['image'])")
+python3 scripts/crop_preview.py "$IMG" /app/work/prev --grid 3
 
 # 2) 写坐标（像素，左上角起，x0,y0,x1,y1），宁可框大一点，不要切到字
 cat > /app/work/overrides.json <<'JSON'
@@ -105,10 +119,25 @@ JSON
 
 ## S3｜渲染：默认走确定性合成，而不是重新生成整张图
 
-### A 路径（默认，推荐）：擦除目标文字 → 用真字体重绘
+### A 路径（默认，推荐）
+
+**一条命令跑完 S1→S5**，产物直接落在 `/app/output`：
 
 ```bash
-python scripts/render_labels.py \
+python3 scripts/run_case.py --case /input/case.json --out /app/output --work /app/work
+# 已写好目测坐标时：
+python3 scripts/run_case.py --case /input/case.json --out /app/output --work /app/work \
+  --overrides /app/work/overrides.json
+```
+
+退出码：`0` 全部核对通过；`2` 部分/失败（看 `/app/work/run_summary.json` 的 `failures`）；
+`1` 硬错误（图找不到等）。产物：`figure.png`（或契约指定的文件名）、`labels_check.json`、
+`labels_check.md`、`result.json`。
+
+需要单独重绘某一版时，再用底层命令：
+
+```bash
+python3 scripts/render_labels.py \
   --plan /app/work/case_plan.json \
   --out /app/output/figure.png \
   --overrides /app/work/overrides.json \
@@ -125,7 +154,7 @@ python scripts/render_labels.py \
 
 只在下列情况使用，并且必须在 result.json 里写 `render_path: "model_edit"`：
 
-- 环境里没有 Pillow 且装不上（`python -c "import PIL"` 失败）；
+- 环境里没有 Pillow 且装不上（`python3 -c "import PIL"` 失败）；
 - 目标文字压在复杂纹理/渐变上，色块擦除会明显露出补丁痕迹；
 - 案例明确要求重绘风格（极少见）。
 
@@ -136,20 +165,17 @@ python scripts/render_labels.py \
 
 ## S4｜校验：没有证据就不要说改好了
 
+`run_case.py` 已经内置了这一步；只有在**单独重绘**或**手工改过图**之后才需要自己再跑一遍：
+
 ```bash
-python scripts/verify_edit.py \
-  --original /input/figure.png \
+IMG=$(python3 -c "import json;print(json.load(open('/input/case.json'))['image'])")
+python3 scripts/verify_edit.py \
+  --original "$IMG" \
   --edited /app/output/figure.png \
   --record /app/output/figure.render.json \
   --plan /app/work/case_plan.json \
   --out /app/output/labels_check.json \
   --markdown /app/output/labels_check.md
-```
-
-或者一步跑完 S1–S5：
-
-```bash
-python scripts/run_case.py --case /input/case.json --out /app/output --work /app/work
 ```
 
 `labels_check.json` 里这几项必须看懂：
@@ -171,8 +197,11 @@ python scripts/run_case.py --case /input/case.json --out /app/output --work /app
 
 ## S5｜产出 result.json
 
+`run_case.py` 已按 `output_contract` 写好 `/app/output/result.json`；只有在改过核对结果、
+需要按同一份契约重出一遍时才用：
+
 ```bash
-python scripts/emit_result.py \
+python3 scripts/emit_result.py \
   --plan /app/work/case_plan.json \
   --audit /app/output/labels_check.json \
   --image /app/output/figure.png \
@@ -181,6 +210,8 @@ python scripts/emit_result.py \
 
 - `case_id` 必须来自案例本身（没有就用案例文件名），**不许编**。
 - 契约要求的字段名逐个照抄；`status` 只用 `success` / `partial` / `failed`，并与核对结果一致。
+- 契约若点名了输出文件名（如 `edited_figure.png`），`run_case.py` 会同时产出并记在
+  `contract_path_aliases`；`missing_required_paths` 必须为空。
 - `limitations` 写真实限制（缺语言、框是目测的、字体缺失、贴图背景不均等）。
 - 不要写入账号、口令、令牌、API Key——提交包里任何位置都不许出现。
 
@@ -217,16 +248,21 @@ python scripts/emit_result.py \
 ## 命令速查
 
 ```bash
-python scripts/prepare_case.py   /input/case.json /app/work/case_plan.json
-python scripts/crop_preview.py   /input/figure.png /app/work/prev --grid 3
-python scripts/render_labels.py  --plan /app/work/case_plan.json --out /app/output/figure.png \
+cd /skills/weekly-skill          # S0：先站到 Skill 目录
+IMG=$(python3 -c "import json;print(json.load(open('/input/case.json'))['image'])")
+
+# 默认路径：一条命令跑完 S1–S5
+python3 scripts/run_case.py --case /input/case.json --out /app/output --work /app/work
+
+python3 scripts/prepare_case.py  /input/case.json /app/work/case_plan.json   # 只看归一化结果
+python3 scripts/crop_preview.py  "$IMG" /app/work/prev --grid 3               # 目测定框
+python3 scripts/render_labels.py --plan /app/work/case_plan.json --out /app/output/figure.png \
                                  --overrides /app/work/overrides.json --typography assets/typography.json
-python scripts/verify_edit.py    --original /input/figure.png --edited /app/output/figure.png \
+python3 scripts/verify_edit.py   --original "$IMG" --edited /app/output/figure.png \
                                  --record /app/output/figure.render.json --plan /app/work/case_plan.json
-python scripts/emit_result.py    --plan /app/work/case_plan.json --audit /app/output/labels_check.json \
+python3 scripts/emit_result.py   --plan /app/work/case_plan.json --audit /app/output/labels_check.json \
                                  --image /app/output/figure.png --out /app/output/result.json
-python scripts/run_case.py       --case /input/case.json --out /app/output --work /app/work
-python tests/selftest.py -v      # 14 项自测，不需要联网、不需要官方数据
+python3 tests/selftest.py        # 19 项自测，不需要联网、不需要官方数据
 ```
 
 文件分工：
