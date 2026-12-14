@@ -20,6 +20,8 @@ import uuid
 
 # Keep the shipped package free of __pycache__ when the self-test runs in place.
 sys.dont_write_bytecode = True
+# A fixed clock keeps result.json reproducible across two runs.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "1700000000")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -30,6 +32,7 @@ if SCRIPTS not in sys.path:
 import layout  # noqa: E402
 import text_rules  # noqa: E402
 from common import load_json, save_json  # noqa: E402
+from prepare_case import _detect_language  # noqa: E402
 
 
 def _pil():
@@ -173,6 +176,23 @@ class LayoutTests(unittest.TestCase):
     def test_place_centres_inside_box(self):
         x, y = layout.place([10, 20, 110, 70], 40, 20)
         self.assertEqual((x, y), (40, 35))
+
+
+class LanguageTests(unittest.TestCase):
+    def test_language_words_map_to_codes(self):
+        self.assertEqual(_detect_language({"language": "en"}), ["en"])
+        self.assertEqual(_detect_language({"language": "English"}), ["en"])
+        self.assertEqual(_detect_language({"language": "中文"}), ["zh"])
+        self.assertEqual(_detect_language({"language": "双语"}), ["zh", "en"])
+
+    def test_separator_forms_are_bilingual(self):
+        for declared in ("中文/英文", "zh+en", "zh_CN+en_US", "中英对照", "bilingual"):
+            self.assertEqual(_detect_language({"language": declared}), ["zh", "en"],
+                             "failed to read %r as bilingual" % declared)
+
+    def test_language_list_is_normalised(self):
+        self.assertEqual(_detect_language({"languages": ["Chinese", "en-US"]}),
+                         ["zh", "en"])
 
 
 class PipelineTests(unittest.TestCase):
@@ -336,6 +356,48 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self._run(path, out), 0)
         result = load_json(os.path.join(out, "result.json"))
         self.assertEqual(result["required_output_paths"], ["figure.png", "labels_check.json"])
+
+    def test_contract_literal_image_name_is_created(self):
+        case_dir = os.path.join(self.work, "case_literal")
+        os.makedirs(case_dir, exist_ok=True)
+        make_figure(os.path.join(case_dir, "figure.png"),
+                    [{"bbox": [60, 60, 400, 110], "old": "old label"}])
+        case = {
+            "case_id": "SYN-LN-01",
+            "language": "en",
+            "image": "figure.png",
+            "labels": [{"id": "L1", "old": "old label", "new": "new label",
+                        "bbox": [60, 60, 400, 110]}],
+            "output_contract": {"required": ["edited_figure.png", "result.json"]},
+        }
+        path = os.path.join(case_dir, "case.json")
+        save_json(path, case)
+        out = os.path.join(self.work, "out_literal")
+        self.assertEqual(self._run(path, out), 0)
+        self.assertTrue(os.path.exists(os.path.join(out, "edited_figure.png")))
+        result = load_json(os.path.join(out, "result.json"))
+        self.assertEqual(result["image"], "edited_figure.png")
+        self.assertEqual(result["missing_required_paths"], [])
+
+    def test_undeclared_image_uses_the_only_picture(self):
+        case_dir = os.path.join(self.work, "case_noimg")
+        os.makedirs(case_dir, exist_ok=True)
+        make_figure(os.path.join(case_dir, "figure.png"),
+                    [{"bbox": [60, 60, 400, 110], "old": "old label"}])
+        case = {
+            "case_id": "SYN-NI-01",
+            "language": "en",
+            "labels": [{"id": "L1", "old": "old label", "new": "new label",
+                        "bbox": [60, 60, 400, 110]}],
+            "output_contract": ["image", "labels", "case_id", "status"],
+        }
+        path = os.path.join(case_dir, "case.json")
+        save_json(path, case)
+        out = os.path.join(self.work, "out_noimg")
+        self.assertEqual(self._run(path, out), 0)
+        result = load_json(os.path.join(out, "result.json"))
+        self.assertEqual(result["status"], "success")
+        self.assertTrue(any("only picture" in note for note in result["limitations"]))
 
 
 if __name__ == "__main__":
