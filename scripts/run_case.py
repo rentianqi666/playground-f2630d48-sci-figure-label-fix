@@ -16,6 +16,7 @@ fit), 1 hard error. Never reports success for a partial run.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -86,6 +87,15 @@ def _satisfy_contract_paths(result, out_image, out_dir):
     result["missing_required_paths"] = remaining
     result["contract_path_aliases"] = sorted(set(filled))
     return result
+
+
+def _file_sha256(path):
+    """SHA-256 of a produced file, so the audit can name the exact bytes."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main(argv=None):
@@ -174,6 +184,8 @@ def main(argv=None):
         render_path="deterministic_composite", out_dir=args.out,
     )
     result["image_path"] = out_image
+    result["image_size"] = size
+    result["image_sha256"] = _file_sha256(out_image)
     _satisfy_contract_paths(result, out_image, args.out)
     result_path = os.path.join(args.out, "result.json")
     save_json(result_path, result)
