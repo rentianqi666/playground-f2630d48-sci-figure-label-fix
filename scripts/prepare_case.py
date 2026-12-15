@@ -23,6 +23,7 @@ Each label entry may use any of these aliases:
     en_text   : en, english, text_en, en_US
     bbox      : bbox, box, rect, area, region, bounds, xyxy  (pixels [x0,y0,x1,y1])
     bbox_norm : bbox_norm, box_norm, rect_norm          (fractions of width/height)
+    bbox_xywh : bbox_xywh, box_xywh, xywh               (pixels [x, y, width, height])
     anchor    : anchor, position, location, at, placement   (text description)
     style     : style, font, typography
 """
@@ -210,10 +211,20 @@ def build_plan(case_path, image_size=None):
         if not isinstance(entry, dict):
             continue
         old, new, zh, en = _label_text_fields(entry)
-        bbox, norm = _normalise_bbox(
-            first_key(entry, ("bbox", "box", "rect", "area", "region", "bounds", "xyxy")),
-            (width, height),
-        )
+        box_raw = first_key(entry, ("bbox", "box", "rect", "area", "region", "bounds", "xyxy"))
+        if box_raw is None:
+            # Some cases give the box as x, y, width, height instead of the two
+            # corners. Only an explicitly named xywh key is converted, so an
+            # ordinary four-number box is never silently re-interpreted.
+            xywh = first_key(entry, ("bbox_xywh", "box_xywh", "xywh", "bbox_xywh_px"))
+            if isinstance(xywh, (list, tuple)) and len(xywh) == 4:
+                try:
+                    x, y, w, h = [float(item) for item in xywh]
+                    box_raw = [x, y, x + w, y + h]
+                    assumptions.append("label %d box converted from x,y,w,h" % index)
+                except (TypeError, ValueError):
+                    box_raw = None
+        bbox, norm = _normalise_bbox(box_raw, (width, height))
         if bbox is None and norm is None:
             norm, _ = _normalise_bbox(
                 first_key(entry, ("bbox_norm", "box_norm", "rect_norm")), (width, height))
