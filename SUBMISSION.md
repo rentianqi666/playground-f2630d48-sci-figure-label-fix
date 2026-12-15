@@ -95,9 +95,9 @@ python3 scripts/crop_preview.py "$IMG" /app/work/prev --grid 3
 
 只列**实际跑过**的验证，不含任何基准分数或未做过的检查。
 
-### 1. 自测套件：19 项，全绿
+### 1. 自测套件：22 项，全绿
 
-`python3 tests/selftest.py` → `Ran 19 tests ... OK`（退出码 0）。覆盖：
+`python3 tests/selftest.py` → `Ran 22 tests ... OK`（退出码 0）。覆盖：
 
 - 文字规则 4 项：微符号/度符号转换、`3-5` → `3−5` 但 `IL-6` 的连字符保持、限定语被删时的检出、残留问题告警；
 - 排版 5 项：按宽换行、中文禁则（行首无收尾标点）、放不下时缩小而不是溢出、双语主字号大于次字号、框内居中定位；
@@ -108,6 +108,8 @@ python3 scripts/crop_preview.py "$IMG" /app/work/prev --grid 3
   契约里写文件名时会核对文件是否存在且**真的把 `edited_figure.png` 产出来**。
 - 输入兜底 1 项：`case.json` 没写 `image` 字段时，采用案例目录里唯一的图片，并在
   `limitations` 里写明这是推断。
+- 坐标写法 1 项：显式给出 `bbox_xywh`（x,y,w,h）时换算成两个角点，普通四数框不受影响。
+- 度符号 2 项：`37 deg C` → `37°C`（C 紧跟度符号）、`45 deg` → `45°`；`˚`（U+02DA）也会被 lint 告警。
 
 ### 2. 双语排版的实际效果（自造样例，900×620）
 
