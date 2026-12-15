@@ -73,7 +73,14 @@ def normalize_symbols(text):
         text = text_new
 
     # 2. Degree sign typed as a superscript o, an ordinal or the word "deg".
-    text_new = re.sub(r"(?<=\d)[ \t]*(?:deg\b|\u00ba|\u02da)", DEGREE_SIGN, text)
+    #    A following "C" is kept and joined ("37 deg C" -> "37°C"), which is
+    #    the canonical form the skill documents.
+    def _degree(match):
+        unit = match.group("unit") or ""
+        return DEGREE_SIGN + unit
+
+    text_new = re.sub(r"(?<=\d)[ \t]*(?:deg\b|\u00ba|\u02da)[ \t]*(?P<unit>C\b)?",
+                      _degree, text)
     if text_new != text:
         notes.append("degree_sign_normalized")
         text = text_new
@@ -125,7 +132,7 @@ def lint_text(text):
         warnings.append("numeric range uses a hyphen instead of a minus sign")
     if re.search(r"(?<![\w\u00b5])u[ \t]?(?:L|g|M|m)\b", text):
         warnings.append("ASCII 'u' used where the micro sign is expected")
-    if re.search(r"\bdeg\b|\u00ba", text):
+    if re.search(r"\bdeg\b|\u00ba|\u02da", text):
         warnings.append("degree sign written as 'deg' or an ordinal")
     if re.search(r"\d[ \t]*x[ \t]*\d", text):
         warnings.append("lowercase 'x' used as a multiplication sign")
