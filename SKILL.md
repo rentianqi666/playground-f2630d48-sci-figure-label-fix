@@ -79,7 +79,7 @@ cat /app/work/case_plan.json
 | 常见错误 | 规范写法 | 说明 |
 |---|---|---|
 | `ug/mL`、`micro g` | `µg/mL` | U+00B5 微符号 |
-| `37 deg`、`37º` | `37°C` | 度数符号 U+00B0 |
+| `37 deg`、`37 deg C`、`37º` | `37°C` | 度数符号 U+00B0，紧跟单位 C |
 | `3-5 mM` | `3−5 mM` | 数值区间用减号 U+2212 |
 | `10 x 3` | `10 × 3` | 乘号 U+00D7 |
 | `5 mg / ml` | `5 mg/mL` | 数值与单位之间一个空格，单位内部无空格 |
@@ -212,6 +212,7 @@ python3 scripts/emit_result.py \
 - 契约要求的字段名逐个照抄；`status` 只用 `success` / `partial` / `failed`，并与核对结果一致。
 - 契约若点名了输出文件名（如 `edited_figure.png`），`run_case.py` 会同时产出并记在
   `contract_path_aliases`；`missing_required_paths` 必须为空。
+- `result.json` 里还有 `image_sha256` 与 `image_size`（宽高像素），用来复核"评的是哪张图"。
 - `limitations` 写真实限制（缺语言、框是目测的、字体缺失、贴图背景不均等）。
 - 不要写入账号、口令、令牌、API Key——提交包里任何位置都不许出现。
 
@@ -262,7 +263,7 @@ python3 scripts/verify_edit.py   --original "$IMG" --edited /app/output/figure.p
                                  --record /app/output/figure.render.json --plan /app/work/case_plan.json
 python3 scripts/emit_result.py   --plan /app/work/case_plan.json --audit /app/output/labels_check.json \
                                  --image /app/output/figure.png --out /app/output/result.json
-python3 tests/selftest.py        # 19 项自测，不需要联网、不需要官方数据
+python3 tests/selftest.py        # 22 项自测，不需要联网、不需要官方数据
 ```
 
 文件分工：
