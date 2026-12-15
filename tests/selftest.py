@@ -139,6 +139,18 @@ class TextRuleTests(unittest.TestCase):
         warnings = text_rules.lint_text("concentration  10 x 3")
         self.assertTrue(any("repeated spaces" in item for item in warnings))
 
+    def test_degree_with_celsius_is_joined(self):
+        fixed, notes = text_rules.normalize_symbols("incubated at 37 deg C for 1 h")
+        self.assertIn("degree_sign_normalized", notes)
+        self.assertIn("37\u00b0C", fixed)
+        self.assertNotIn("37\u00b0 C", fixed)
+        angle, _ = text_rules.normalize_symbols("rotated 45 deg")
+        self.assertEqual(angle, "rotated 45\u00b0")
+
+    def test_lint_flags_ring_above(self):
+        warnings = text_rules.lint_text("37\u02daC")
+        self.assertTrue(any("degree sign" in item for item in warnings))
+
 
 class LayoutTests(unittest.TestCase):
     @staticmethod
@@ -283,6 +295,9 @@ class PipelineTests(unittest.TestCase):
         for field in ("image", "labels", "case_id", "status"):
             self.assertIn(field, result)
         self.assertEqual(result["status"], "success")
+        self.assertEqual(result["image_sha256"],
+                         digest(os.path.join(out, "figure.png")))
+        self.assertEqual(result["image_size"], [900, 620])
 
     def test_bilingual_case_writes_both_scripts(self):
         case, _ = self._bilingual_case()
@@ -398,6 +413,24 @@ class PipelineTests(unittest.TestCase):
         result = load_json(os.path.join(out, "result.json"))
         self.assertEqual(result["status"], "success")
         self.assertTrue(any("only picture" in note for note in result["limitations"]))
+
+    def test_xywh_box_is_converted(self):
+        from prepare_case import build_plan
+
+        case_dir = os.path.join(self.work, "case_xywh")
+        os.makedirs(case_dir, exist_ok=True)
+        case = {
+            "case_id": "SYN-XY-01",
+            "language": "en",
+            "image": "figure.png",
+            "labels": [{"id": "L1", "old": "old label", "new": "new label",
+                        "bbox_xywh": [60, 60, 340, 50]}],
+        }
+        path = os.path.join(case_dir, "case.json")
+        save_json(path, case)
+        plan = build_plan(path, image_size=[900, 620])
+        self.assertEqual(plan["labels"][0]["bbox"], [60, 60, 400, 110])
+        self.assertTrue(any("x,y,w,h" in item for item in plan["assumptions"]))
 
 
 if __name__ == "__main__":
